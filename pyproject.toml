@@ -71,7 +71,10 @@ addopts = [
 testpaths = ["tests"]
 
 [tool.ruff]
+line-length = 99
 exclude = ["docs/"]
+
+[tool.ruff.lint]
 select = [
   "E",
   "F",
@@ -105,7 +108,6 @@ select = [
 ]
 extend-ignore = [
   "PLR",    # Design related pylint codes
-  "PT004",  # Use underscore for non-returning fixture (use usefixture instead)
   "RET504", # 'unnecessary' variable assignment before return statement
   "D203",   # no-blank-line-before-class
   "D407",   # Missing dashed underline after section
@@ -114,8 +116,6 @@ extend-ignore = [
   "D406",
   "S101",   # Using assert
 ]
-line-length = 99
-target-version = "py39"
 unfixable = [
   "T20",  # Removes print statements
   "F841", # Removes unused variables
@@ -123,7 +123,10 @@ unfixable = [
 flake8-unused-arguments.ignore-variadic-names = true
 isort.required-imports = ["from __future__ import annotations"]
 
-[tool.ruff.per-file-ignores]
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
 "noxfile.py" = ["T", "T201"]
 "tests/**.py" = ["D101", "D102", "D103"]
