@@ -66,9 +66,7 @@ def process_well_connection_file(
     with Path(well_connection_file).open() as f:
         property_frame = pd.DataFrame(
             [
-                process_well_lateral(
-                    ws, wellname_to_heel, property_aggregates, col_names
-                )
+                process_well_lateral(ws, wellname_to_heel, property_aggregates, col_names)
                 for ws in get_well(f)
             ]
         )
@@ -79,9 +77,7 @@ def get_wellnames(wc_file: str | Path) -> list[str]:
     """Get all the well names from a well connection file."""
     with Path(wc_file).open() as f:
         wellnames = [
-            row.replace("WELLNAME", "").strip()
-            for row in f
-            if row.startswith("WELLNAME")
+            row.replace("WELLNAME", "").strip() for row in f if row.startswith("WELLNAME")
         ]
     return wellnames
 
@@ -147,9 +143,7 @@ def process_well_lateral(
             for col in numeric_cols
         }
         property_aggregates.update(TRAJECTORY_AGG)
-        for col in lateral.columns.difference(numeric_cols).difference(
-            COL_NAMES_TRAJECTORY
-        ):
+        for col in lateral.columns.difference(numeric_cols).difference(COL_NAMES_TRAJECTORY):
             property_aggregates[col] = mode
     properties = lateral.agg(property_aggregates)
     if properties.shape[0] == 0:
@@ -161,9 +155,7 @@ def process_well_lateral(
     return properties
 
 
-def get_trajectory(
-    well_string: str, col_names: list[str] | None = None
-) -> pd.DataFrame:
+def get_trajectory(well_string: str, col_names: list[str] | None = None) -> pd.DataFrame:
     """Get trajectory for a well from the well connection file.
 
     Args:
@@ -182,9 +174,7 @@ def get_trajectory(
     )
     if col_names is None:
         n_extra_cols = len(out_frame.columns) - len(COL_NAMES_TRAJECTORY)
-        out_frame.columns = COL_NAMES_TRAJECTORY + [
-            f"col_{i+1}" for i in range(n_extra_cols)
-        ]
+        out_frame.columns = COL_NAMES_TRAJECTORY + [f"col_{i + 1}" for i in range(n_extra_cols)]
     return out_frame
 
 

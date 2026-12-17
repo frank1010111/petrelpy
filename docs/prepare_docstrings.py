@@ -31,74 +31,72 @@ def tostr(node):
     if isinstance(node, ast.NameConstant):
         return repr(node.value)
 
-    elif isinstance(node, ast.Num):
+    if isinstance(node, ast.Num):
         return repr(node.n)
 
-    elif isinstance(node, ast.Str):
+    if isinstance(node, ast.Str):
         return repr(node.s)
 
-    elif isinstance(node, ast.Name):
+    if isinstance(node, ast.Name):
         return node.id
 
-    elif isinstance(node, ast.Index):
+    if isinstance(node, ast.Index):
         return tostr(node.value)
 
-    elif isinstance(node, ast.Attribute):
+    if isinstance(node, ast.Attribute):
         return tostr(node.value) + "." + node.attr
 
-    elif isinstance(node, ast.Subscript):
+    if isinstance(node, ast.Subscript):
         return f"{tostr(node.value)}[{tostr(node.slice)}]"
 
-    elif isinstance(node, ast.Slice):
+    if isinstance(node, ast.Slice):
         start = "" if node.lower is None else tostr(node.lower)
         stop = "" if node.upper is None else tostr(node.upper)
         step = "" if node.step is None else tostr(node.step)
         if step == "":
             return f"{start}:{stop}"
-        else:
-            return f"{start}:{stop}:{step}"
+        return f"{start}:{stop}:{step}"
 
-    elif isinstance(node, ast.Call):
+    if isinstance(node, ast.Call):
         return "{}({})".format(tostr(node.func), ", ".join(tostr(x) for x in node.args))
 
-    elif isinstance(node, ast.List):
+    if isinstance(node, ast.List):
         return "[{}]".format(", ".join(tostr(x) for x in node.elts))
 
-    elif isinstance(node, ast.Set):
+    if isinstance(node, ast.Set):
         return "{{{}}}".format(", ".join(tostr(x) for x in node.elts))
 
-    elif isinstance(node, ast.Tuple):
+    if isinstance(node, ast.Tuple):
         return "({})".format(
             ", ".join(tostr(x) for x in node.elts)
             + ("," if len(node.elts) == 1 else "")
         )
 
-    elif isinstance(node, ast.Dict):
+    if isinstance(node, ast.Dict):
         return "{{{}}}".format(
             ", ".join(f"{tostr(x)}: {tostr(y)}" for x, y in zip(node.keys, node.values))
         )
 
-    elif isinstance(node, ast.Lambda):
+    if isinstance(node, ast.Lambda):
         return "lambda {}: {}".format(
             ", ".join(x.arg for x in node.args.args), tostr(node.body)
         )
 
-    elif isinstance(node, ast.UnaryOp):
+    if isinstance(node, ast.UnaryOp):
         return tostr.op[type(node.op)] + tostr(node.operand)
 
-    elif isinstance(node, ast.BinOp):
+    if isinstance(node, ast.BinOp):
         return tostr(node.left) + tostr.op[type(node.op)] + tostr(node.right)
 
-    elif isinstance(node, ast.Compare):
+    if isinstance(node, ast.Compare):
         return tostr(node.left) + "".join(
             tostr.op[type(x)] + tostr(y) for x, y in zip(node.ops, node.comparators)
         )
 
-    elif isinstance(node, ast.BoolOp):
+    if isinstance(node, ast.BoolOp):
         return tostr.op[type(node.op)].join(tostr(x) for x in node.values)
 
-    else:
-        raise Exception(ast.dump(node))
+    raise Exception(ast.dump(node))
 
 
 tostr.op = {
@@ -137,21 +135,20 @@ tostr.op = {
 def dosig(node):
     if node is None:
         return "self"
-    else:
-        non_keyword_args = node.args.posonlyargs + node.args.args
-        argnames = [x.arg for x in non_keyword_args + node.args.kwonlyargs]
-        defaults = [
-            "=" + tostr(x)
-            for x in node.args.defaults + node.args.kw_defaults
-            if x is not None
-        ]
-        defaults = [""] * (len(argnames) - len(defaults)) + defaults
-        rendered = [x + y for x, y in zip(argnames, defaults)]
-        if node.args.vararg is not None:
-            rendered.insert(len(non_keyword_args), f"*{node.args.vararg.arg}")
-        elif node.args.kwonlyargs:
-            rendered.insert(len(non_keyword_args), "*")
-        return ", ".join(rendered)
+    non_keyword_args = node.args.posonlyargs + node.args.args
+    argnames = [x.arg for x in non_keyword_args + node.args.kwonlyargs]
+    defaults = [
+        "=" + tostr(x)
+        for x in node.args.defaults + node.args.kw_defaults
+        if x is not None
+    ]
+    defaults = [""] * (len(argnames) - len(defaults)) + defaults
+    rendered = [x + y for x, y in zip(argnames, defaults)]
+    if node.args.vararg is not None:
+        rendered.insert(len(non_keyword_args), f"*{node.args.vararg.arg}")
+    elif node.args.kwonlyargs:
+        rendered.insert(len(non_keyword_args), "*")
+    return ", ".join(rendered)
 
 
 def dodoc(docstring, qualname, names):

@@ -144,16 +144,14 @@ def perforation(
 
     Produces .ev (default) or .prn file
     """
-    perforations = pd.concat(
-        [get_raw_table(fname, sheetname) for fname in input]
-    ).rename_axis(index="API")
+    perforations = pd.concat([get_raw_table(fname, sheetname) for fname in input]).rename_axis(
+        index="API"
+    )
     click.echo(f"{len(perforations)} reports found")
     if date_col not in perforations.columns:
         msg = f"{date_col} is not among the columns loaded from the files provided"
         raise click.BadParameter(msg, param=date_col)
-    perforations["Date"] = pd.to_datetime(perforations[date_col]).dt.strftime(
-        "%m.%d.%Y"
-    )
+    perforations["Date"] = pd.to_datetime(perforations[date_col]).dt.strftime("%m.%d.%Y")
     output = Path(input[0]).with_suffix(".ev") if output is None else Path(output)
     if output.suffix == ".ev":
         export_perfs_ev(perforations, output, header)

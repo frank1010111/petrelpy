@@ -16,10 +16,14 @@ def write_header(df, fname, fill_na=-999):
         fill_na (int, optional): value to write null values to, by default -999
 
     """
-    header_head = """# Petrel well head
+    header_head = (
+        """# Petrel well head
 VERSION 1
 BEGIN HEADER
-""" + "\n".join(df.columns) + "\nEND HEADER\n"
+"""
+        + "\n".join(df.columns)
+        + "\nEND HEADER\n"
+    )
     body = df.fillna(fill_na).to_csv(
         header=False, index=False, quoting=2, sep=" ", line_terminator="\n"
     )
@@ -71,9 +75,7 @@ def collect_perfs(df_perf: pd.DataFrame) -> pd.DataFrame:
 #                 )
 
 
-def export_perfs_ev(
-    perfs: pd.DataFrame, output: Path, header: str = "UNITS FIELD\n"
-) -> None:
+def export_perfs_ev(perfs: pd.DataFrame, output: Path, header: str = "UNITS FIELD\n") -> None:
     """Export perforations in ev (event file) format.
 
     Args:
@@ -176,10 +178,7 @@ def export_vol(wells: pd.DataFrame, outfile: str | Path, header: str | None = No
         yearly = False
     if not header:
         header = (
-            "\n"
-            "*Field\n"
-            f"*{'YEARLY' if yearly else 'MONTHLY'}\n"
-            "*DAY *MONTH *YEAR *OIL *WATER *GAS\n"
+            f"\n*Field\n*{'YEARLY' if yearly else 'MONTHLY'}\n*DAY *MONTH *YEAR *OIL *WATER *GAS\n"
         )
 
     # export data
@@ -269,9 +268,9 @@ def convert_properties_petrel_to_arc(fin, fout, prop):
         errmsg = f"the number of k-layers is not 10 or 12, it's {layernum}"
         raise (ValueError(errmsg))
 
-    arc_layers = geomodel.set_index(["x_coord", "y_coord", "layer"])[
-        [prop]
-    ].pivot_table(columns="layer")
+    arc_layers = geomodel.set_index(["x_coord", "y_coord", "layer"])[[prop]].pivot_table(
+        columns="layer"
+    )
     arc_layers.columns = ["_".join(c) for c in arc_layers.columns.to_numpy()]
     arc_layers.to_csv(fout)
 

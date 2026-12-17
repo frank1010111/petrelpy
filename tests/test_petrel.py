@@ -19,10 +19,7 @@ from petrelpy.wellconnection import (
 @pytest.mark.parametrize("yearly", [True, False])
 def test_cli_production(yearly):
     runner = CliRunner()
-    input_csv = (
-        Path(__file__).parent
-        / f"data/test_{'yearly' if yearly else 'monthly'}_prod.csv"
-    )
+    input_csv = Path(__file__).parent / f"data/test_{'yearly' if yearly else 'monthly'}_prod.csv"
     with runner.isolated_filesystem() as td:
         out_file = Path(td) / "test_monthly_prod.vol"
         args = ["production", f"{input_csv}", "-o", f"{out_file}"]
@@ -117,9 +114,9 @@ def test_cli_gslib(output_format):
             benchmark = pd.read_csv(gslib_file.with_suffix(".csv")).sort_values(
                 ["i_index", "j_index"]
             )
-            result_frame = pd.read_parquet(
-                output_file.with_suffix(".parquet")
-            ).sort_values(["i_index", "j_index"])
+            result_frame = pd.read_parquet(output_file.with_suffix(".parquet")).sort_values(
+                ["i_index", "j_index"]
+            )
             assert set(benchmark.columns) == set(result_frame.columns)
             for col in benchmark.columns:
                 assert pytest.approx(benchmark[col]) == result_frame[col]
