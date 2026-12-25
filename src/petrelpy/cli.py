@@ -194,9 +194,9 @@ def gslib(gslib_file: str, output: str | None, output_format: str):
         output = Path(output).with_suffix(f".{output_format}")
 
     if output_format == "parquet":
-        geomodel.to_parquet(output, write_index=False)
+        geomodel.sink_parquet(output)
     elif output_format == "csv":
-        geomodel.compute().to_csv(output, index=False)
+        geomodel.sink_csv(output)
     else:
         errmsg = f"Only writes to parquet or csv, not {output_format}"
         option = "output_format"
