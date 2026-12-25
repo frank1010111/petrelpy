@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import petrelpy
+from petrelpy import gslib
 
 fin = "OOIP facies dep.txt"
-ooip_cells = petrelpy.gslib.load_from_petrel(fin, npartitions=30)
-ooip_cells = ooip_cells.dropna(subset=["Mainzones"]).drop(
-    ["i_index", "j_index", "k_index", "x_coord", "y_coord", "z_coord"], 1
+ooip_cells = gslib.load_from_petrel(fin)
+ooip_cells = ooip_cells.drop_nulls(subset=["Mainzones"]).drop(
+    ["i_index", "j_index", "k_index", "x_coord", "y_coord", "z_coord"]
 )
 
 zone_name = "Mainzones"
@@ -21,11 +21,11 @@ aggregators = {
     "SWTSGSfacies-dep": "mean",
 }
 
-ooip = petrelpy.gslib.get_facies_stats(ooip_cells, zone_name, facies_name, aggregators)
+ooip = gslib.get_facies_stats(ooip_cells, zone_name, facies_name, aggregators)
 ooip.to_csv("OOIP_summary.csv")
 print("saved OOIP summary")  # noqa: T201
 
-ooip_splits, conversion, prop_max = petrelpy.gslib.get_facies_histograms(
+ooip_splits, conversion, prop_max = gslib.get_facies_histograms(
     ooip_cells, zone_name, facies_name, properties, ooip_name
 )
 
