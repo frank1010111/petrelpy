@@ -5,104 +5,84 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-import dask.dataframe as dd
-import fastparquet
 import numpy as np
 import pandas as pd
+import polars as pl
 from scipy.spatial import cKDTree
 
+_IJ = ["i_index", "j_index"]
+_IJK = [*_IJ, "k_index"]
 
-def load_from_petrel(fin: Path | str, npartitions=60) -> dd.DataFrame:
-    """Load GSLIB geomodel file.
+
+def load_from_petrel(fin: Path | str) -> pl.LazyFrame:
+    """Load a Petrel GSLIB geomodel as a lazy Polars frame.
+
+    The reader uses the first word of each property description as the column
+    name. Grid indices are integers and other properties are floating point.
+    Numeric values equal to -999 become nulls.
 
     Args:
-        fin (Path | str): gslib Petrel output
-        npartitions (int, optional): number of partitions for dask dataframe. Defaults to 60.
+        fin (Path | str): Path to a numeric Petrel export with single spaces
+            between values and an optional trailing space on each row.
 
     Returns:
-        dd.DataFrame: lazy-evaluated dataframe with geomodel properties
+        pl.LazyFrame: A scan of the grid. Select columns and filter cells before
+        calling ``collect()`` to limit the amount of data loaded into memory.
+
+    Raises:
+        ValueError: If the header contains duplicate column names.
+
+    Example:
+        >>> grid = load_from_petrel("model.gslib")  # doctest: +SKIP
+        >>> grid.sink_parquet("model.parquet")  # doctest: +SKIP
 
     """
-    numprops = pd.read_csv(fin, sep=" ", skiprows=1, nrows=1, header=None)[0][0]
-    head = pd.read_csv(fin, sep=" ", skiprows=2, nrows=numprops, header=None)
-    geomodel = dd.read_csv(
+    with Path(fin).open() as stream:
+        next(stream)
+        count = int(next(stream))
+        names = [next(stream).split()[0] for _ in range(count)]
+        padded = stream.readline().rstrip("\r\n").endswith(" ")
+
+    if len(set(names)) != count:
+        msg = "Duplicate GSLIB column names"
+        raise ValueError(msg)
+    schema = {name: pl.Int64 if name in _IJK else pl.Float64 for name in names}
+    # Some Petrel versions append a delimiter after the last property.
+    if padded:
+        schema["_padding"] = pl.String
+    return pl.scan_csv(
         fin,
-        sep=" ",
-        header=numprops + 1,
-        na_values=-999,
-        names=list(head[0]),
-    )
-    return geomodel.repartition(npartitions=npartitions)
+        skip_lines=count + 2,
+        has_header=False,
+        separator=" ",
+        schema=schema,
+    ).select(pl.col(name).replace(-999, None) for name in names)
 
 
-def get_midpoint_cell_columns(geomodel: dd.DataFrame, dir_out: str):
-    """Find cell columns where UWI-index exists in the geomodel.
+def get_midpoint_cell_columns(geomodel: pl.LazyFrame, dir_out: str | None = None) -> pd.DataFrame:
+    """Find vertical columns of cells that contain a well midpoint.
 
-    Args:
-        geomodel (dd.DataFrame): geocellular model extracted from gslib file
-        dir_out (str): folder to store the parquet file in
-
-    Returns:
-        pd.DataFrame: vertical column of cells around the well's midpoint
-
-    """
-    # ID midpoints
-    df_midpoints = geomodel.dropna(subset=["UWI-index"]).compute()
-
-    # get cells where i or j match the midpoint i and j indexes
-    df_i_or_j = geomodel[
-        (geomodel["i_index"].isin(df_midpoints["i_index"]))
-        & geomodel["j_index"].isin(df_midpoints["j_index"])
-    ]
-    df_i_or_j.to_parquet(dir_out)
-
-    # go through groups in the Parquet file as pandas dataframes,
-    # grabbing cells that match i_index and j_index
-    idx = pd.IndexSlice
-    df_ij = []
-    pf = fastparquet.ParquetFile(dir_out)
-    n = 1
-    for dfp in pf.iter_row_groups():
-        df_ij.append(
-            dfp.dropna(thresh=3)
-            .set_index(["i_index", "j_index", "k_index"])
-            .sort_index()
-            .loc[idx[df_midpoints["i_index"], df_midpoints["j_index"], :],]
-        )
-        logging.info(n, "row groups down")
-        n += 1
-    df_ij = pd.concat(df_ij)
-    return df_ij
-
-
-def _limit_column_height(midpoints: pd.DataFrame, geomodel: dd.DataFrame, zdmax: float = 1000):
-    """Cut down on size of model to depths near the midpoint.
-
-    This limits the geomodel cell midpoint vertical space to within zdmax of distance
-    between wells (in df_midpoints) and geomodel cells (in df_ij).
+    A non-null ``UWI-index`` marks a midpoint. Each selected column includes
+    all layers at that exact (i, j) location, even when several wells share it.
 
     Args:
-        midpoints (pd.DataFrame): well midpoint information,
-            includes the columns i_index,j_index,z_coord
-        geomodel (dd.DataFrame): geocellular model after being limited to vertical columns
-            containing a midpoint
-        zdmax (float, optional): maximum distance between midpoint and cell center.
-            Defaults to 1000.
+        geomodel (pl.LazyFrame): Grid with ``i_index``, ``j_index``, ``k_index``
+            and ``UWI-index`` columns.
+        dir_out (str, optional): Directory in which to write ``cells.parquet``.
+            By default, no file is written.
 
     Returns:
-        pd.DataFrame: geomodel filtered to cells near well midpoints
+        pd.DataFrame: Selected cells with a sorted three-level index of
+        ``i_index``, ``j_index`` and ``k_index``.
 
     """
-    df_out = []
-
-    for _, (i, j, z) in midpoints[["i_index", "j_index", "z_coord"]].iterrows():
-        ijmatch = geomodel.xs((i, j), level=(0, 1), drop_level=False)
-        # ijmatch = df_ij.xs(i,level=0,drop_level=False).xs(j,level=1,drop_level=False)
-
-        df_out.append(ijmatch[abs(ijmatch["z_coord"] - z) < zdmax])
-        # break
-    df_out = pd.concat(df_out)
-    return df_out
+    pairs = geomodel.filter(pl.col("UWI-index").is_not_null()).select(_IJ).unique()
+    cells = geomodel.join(pairs, on=_IJ, how="semi").collect(engine="streaming")
+    if dir_out is not None:
+        folder = Path(dir_out)
+        folder.mkdir(parents=True, exist_ok=True)
+        cells.write_parquet(folder / "cells.parquet")
+    return cells.to_pandas().set_index(_IJK).sort_index()
 
 
 def _get_header(fin: Path | str) -> list[str]:
@@ -176,34 +156,46 @@ def match_well_to_cell(
 
 
 def match_ijz_petrel(
-    geomodel: dd.DataFrame, uwi_to_index: pd.DataFrame, wdir: str, zdmax: float = 1000
-):
-    """Merge geomodel with wells to assign properties to wells.
+    geomodel: pl.LazyFrame,
+    uwi_to_index: pd.DataFrame,
+    wdir: str | None = None,
+    zdmax: float = 1000,
+) -> pd.DataFrame:
+    """Match geomodel cells to nearby well midpoints in the same grid column.
+
+    A cell can appear more than once when the depth ranges of two wells
+    overlap. Each match carries the identifier of its midpoint.
 
     Args:
-        geomodel (dask.DataFrame): dask dataframe of the geomodel, must include a column
-            called 'UWI-index', ijk indices, and z coordinate
-        uwi_to_index (pd.DataFrame): pandas dataframe with UWI-Index column and UWI column to do
-            merging
-        wdir (str): string pointing to the working directory for behind-the-scenes parquet file
-            creation
-        zdmax (float): maximum z variation from cells in ij column to point including a UWI-index
+        geomodel (pl.LazyFrame): Grid with ``i_index``, ``j_index``, ``z_coord``
+            and a non-null ``UWI-index`` at each well midpoint.
+        uwi_to_index (pd.DataFrame): Lookup table mapping integer ``UWI-Index``
+            values to well identifiers in ``UWI``.
+        wdir (str, optional): Accepted for compatibility. The join no longer
+            writes intermediate files.
+        zdmax (float, optional): Maximum vertical separation in the units of
+            ``z_coord``. Cells exactly at the limit are excluded. Defaults to 1000.
+
     Returns:
-        pd.DataFrame: merged dataframe that has all your favorite attributes in an ij column with
-        less than zdmax vertical separation from midpoint at UWI-index.
+        pd.DataFrame: Cell properties and well information for each match.
+        Cells whose midpoint has no lookup entry retain their ``UWI-Index``.
 
     """
-    df_midpoints = geomodel.dropna(subset=["UWI-index"]).compute()
-    df_ijmatched = get_midpoint_cell_columns(geomodel, wdir)
-    df_ijmatched_zlim = _limit_column_height(df_midpoints, df_ijmatched, zdmax)
-    uwi_to_index["UWI-Index"] = uwi_to_index["UWI-Index"].astype(int)
-    merged = (
-        df_ijmatched_zlim.rename(columns={"UWI-index": "UWI-Index"})
-        .reset_index()
-        .merge(uwi_to_index, on="UWI-Index", how="left")
+    del wdir
+    midpoints = geomodel.filter(pl.col("UWI-index").is_not_null()).select(
+        *_IJ,
+        pl.col("z_coord").alias("_mid_z"),
+        pl.col("UWI-index").cast(pl.Int64).alias("UWI-Index"),
     )
-    merged = merged[~merged.index.duplicated(keep="first")]
-    return merged
+    cells = (
+        geomodel.drop("UWI-index")
+        .join(midpoints, on=_IJ, how="inner")
+        .filter((pl.col("z_coord") - pl.col("_mid_z")).abs() < zdmax)
+        .drop("_mid_z")
+        .collect(engine="streaming")
+        .to_pandas()
+    )
+    return cells.merge(uwi_to_index.astype({"UWI-Index": int}), on="UWI-Index", how="left")
 
 
 def aggregate_well_properties(
@@ -241,63 +233,115 @@ def aggregate_well_properties(
     return well_properties
 
 
-def get_facies_stats(df, zonename="Mainzones", faciesname="Facies", attrs=None):
-    """Get aggregated statistics for different facies and zones."""
-    df_out = df.groupby([zonename, faciesname])[list(attrs.keys())]
-    df_out = df_out.agg(attrs).compute()
-    return df_out
+def get_facies_stats(df: pl.LazyFrame, zonename="Mainzones", faciesname="Facies", attrs=None):
+    """Summarize geomodel properties for each combination of zone and facies.
+
+    Args:
+        df (pl.LazyFrame): Geomodel containing the grouping and property columns.
+        zonename (str, optional): Zone column. Defaults to ``Mainzones``.
+        faciesname (str, optional): Facies column. Defaults to ``Facies``.
+        attrs (dict): Map each property to one aggregation, for example
+            ``{"OOIP": "sum", "Phi": "mean"}``. Supported operations are
+            ``sum``, ``mean``, ``min``, ``max``, ``count``, ``std``, ``var`` and ``median``.
+
+    Returns:
+        pd.DataFrame: One column per property, indexed by zone and facies.
+        Cells missing either grouping value are excluded.
+
+    Raises:
+        ValueError: If ``attrs`` is omitted or empty.
+        KeyError: If an aggregation name is unsupported.
+
+    """
+    keys = [zonename, faciesname]
+    if not attrs:
+        msg = "Provide a mapping of properties to aggregation names"
+        raise ValueError(msg)
+    operations = {
+        "sum": pl.Expr.sum,
+        "mean": pl.Expr.mean,
+        "min": pl.Expr.min,
+        "max": pl.Expr.max,
+        "count": pl.Expr.count,
+        "std": pl.Expr.std,
+        "var": pl.Expr.var,
+        "median": pl.Expr.median,
+    }
+    return (
+        df.drop_nulls(keys)
+        .group_by(keys)
+        .agg(operations[op](pl.col(name)) for name, op in attrs.items())
+        .sort(keys)
+        .collect(engine="streaming")
+        .to_pandas()
+        .set_index(keys)
+    )
 
 
 def get_facies_histograms(
-    geomodel: dd.DataFrame,
+    geomodel: pl.LazyFrame,
     zone_name: str = "Mainzones",
     facies_name: str = "Facies",
     properties: list[str] | None = None,
     ooip_name: str = "OOIP",
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Calculate histogram of original oil in place for geomodel by zone, facies, properties.
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
+    """Calculate original oil in place (OOIP) by property bin, zone and facies.
+
+    Each bin is the integer percentage of the property's maximum across the
+    entire grid, rounded down. For example, porosity of 0.05 falls in bin 25
+    when the maximum is 0.20. If the maximum is zero, all values go in bin 0.
+    Cells missing the zone, facies or property are excluded from that histogram.
 
     Args:
-        geomodel (dd.DataFrame): geocellular model with zone, facies, properties
-        zone_name (str, optional): column naming the zone. Defaults to "Mainzones".
-        facies_name (str, optional): column naming the facies. Defaults to "Facies".
-        properties (list[str], optional): columns holding properties to compute histogram over.
-            Defaults to ["Phi", "Sw"].
-
-        ooip_name (str, optional): Property to calculate the histogram over. Defaults to "OOIP".
+        geomodel (pl.LazyFrame): Grid of cell properties and oil volumes.
+        zone_name (str, optional): Zone column. Defaults to ``Mainzones``.
+        facies_name (str, optional): Facies column. Defaults to ``Facies``.
+        properties (list[str], optional): Properties to bin independently.
+            Defaults to ``["Phi", "Sw"]``.
+        ooip_name (str, optional): Oil volume column to sum. Defaults to ``OOIP``.
 
     Returns:
-        tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]: ooip_splits, index_conversion, and
-            max property values
+        tuple[pd.DataFrame, pd.DataFrame, pd.Series]: Three pandas objects in order.
+
+        * OOIP totals indexed by bin with (zone, facies, property) columns.
+        * A table mapping each bin to its lower edge in original property units.
+        * The global maximum of each property.
 
     """
     if properties is None:
         properties = ["Phi", "Sw"]
-    zones = geomodel[zone_name].unique().compute()
-    facies = geomodel[facies_name].unique().compute()
-
-    ooip_splits = pd.DataFrame(
-        columns=pd.MultiIndex.from_product(
-            [zones.to_numpy(), facies.to_numpy(), properties],
-            names=["Zone", "Facies", "Property"],
+    keys = [zone_name, facies_name]
+    summary = (
+        geomodel.group_by(keys)
+        .agg(pl.col(properties).max())
+        .collect(engine="streaming")
+        .to_pandas()
+    )
+    maxima = summary[properties].max()
+    columns = pd.MultiIndex.from_product(
+        [summary[key].dropna().unique() for key in keys] + [properties],
+        names=["Zone", "Facies", "Property"],
+    )
+    tables = {}
+    for prop in properties:
+        maximum = maxima[prop]
+        percent = pl.col(prop) * 100 / maximum if maximum else pl.lit(0)
+        totals = (
+            geomodel.drop_nulls([*keys, prop])
+            .with_columns(percent.floor().cast(pl.Int64).alias("_bin"))
+            .group_by([*keys, "_bin"])
+            .agg(pl.col(ooip_name).sum())
+            .collect(engine="streaming")
+            .to_pandas()
         )
-    ).sort_index(level="columns")
-
-    # percentage of max for each property done over zone, facies
-    prop_max = geomodel[properties].max().compute()
-    for z in zones:
-        for face in facies:
-            df_slice = geomodel[(geomodel[zone_name] == z) & (geomodel[facies_name] == face)]
-            for p in properties:
-                df_slice[p + "_"] = (df_slice[p] // (prop_max[p] / 100.0)).dropna().astype(int)
-                split = df_slice.groupby(p + "_")[ooip_name].sum().compute()
-                ooip_splits.loc[:, (z, face, p)] = split
-                logging.info(f"finished zone {z}, facies {face}, property {p}")
-
-    ooip_splits = ooip_splits.sort_index()
-    # provide translation from index to x values for histogram
-    index_conversion = pd.DataFrame(columns=properties, index=ooip_splits.index)
-    for p in properties:
-        index_conversion[p] = prop_max[p] * index_conversion.index / 100.0
-
-    return ooip_splits, index_conversion, prop_max
+        tables[prop] = totals.pivot_table(
+            index="_bin", columns=keys, values=ooip_name, aggfunc="sum"
+        )
+    splits = pd.concat(tables, axis=1).reorder_levels([1, 2, 0], axis=1)
+    splits.columns.names = ["Zone", "Facies", "Property"]
+    splits = splits.reindex(columns=columns).sort_index(axis=1).sort_index()
+    splits.index.name = None
+    conversion = pd.DataFrame(
+        {prop: splits.index * maxima[prop] / 100 for prop in properties}, index=splits.index
+    )
+    return splits, conversion, maxima
