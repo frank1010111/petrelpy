@@ -1,3 +1,3 @@
 [codespell]
-skip = docs/*.ipynb
+skip = docs/*.ipynb,uv.lock
 ignore-words-list = ihs,notin
