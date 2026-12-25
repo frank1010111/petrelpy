@@ -53,6 +53,26 @@ pip install petrelpy
 Check out [the docs](https://petrelpy.readthedocs.io). You can also choose to
 use `nox -s docs -- serve` to see them locally.
 
+### Working with large GSLIB exports
+
+`load_from_petrel` now returns a Polars `LazyFrame`. Remove the old
+`npartitions` argument and replace `.compute()` with `.collect()` for Polars or
+`.collect().to_pandas()` for pandas. Filter large models before collecting.
+
+```python
+import polars as pl
+from petrelpy.gslib import load_from_petrel
+
+grid = load_from_petrel("model.gslib")
+grid.sink_parquet("model.parquet")
+layer = pl.scan_parquet("model.parquet").filter(pl.col("k_index") == 1).collect()
+```
+
+The GSLIB CLI writes a single Parquet or CSV file. The reader expects numeric
+properties separated by single spaces, accepts a trailing space, and maps
+numeric -999 values to nulls. Facies and well summaries still return pandas
+objects.
+
 ## Contributing
 
 New Petrel-helpers are always appreciated. See

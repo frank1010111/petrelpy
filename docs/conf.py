@@ -85,5 +85,4 @@ autoapi_add_toctree_entry = False
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
     "pandas": ("https://pandas.pydata.org/docs/", None),
-    "dask": ("https://docs.dask.org/en/latest/", None),
 }
